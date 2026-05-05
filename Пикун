@@ -1,0 +1,189 @@
+import json
+import tkinter as tk
+from tkinter import ttk, messagebox
+from datetime import datetime
+import requests
+
+class CurrencyConverter:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Currency Converter")
+        self.root.geometry("700x500")
+        self.root.resizable(False, False)
+
+        # API ключ (бесплатный тариф, замените на свой)
+        self.api_key = "ВАШ_API_КЛЮЧ"
+        self.base_url = "https://v6.exchangerate-api.com/v6"
+
+        # Доступные валюты (популярные)
+        self.currencies = ["USD", "EUR", "RUB", "GBP", "JPY", "CNY", "TRY", "KZT", "UAH", "CAD", "CHF", "AUD"]
+
+        self.history_file = "history.json"
+        self.history = self.load_history()
+
+        self.setup_ui()
+        self.update_history_table()
+
+    def setup_ui(self):
+        # Основной фрейм
+        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Фрейм конвертации
+        convert_frame = ttk.LabelFrame(main_frame, text="Конвертация", padding="10")
+        convert_frame.pack(fill=tk.X, pady=(0, 10))
+
+        # Выбор валют
+        ttk.Label(convert_frame, text="Из:").grid(row=0, column=0, padx=5, pady=5, sticky="w")
+        self.from_currency = ttk.Combobox(convert_frame, values=self.currencies, width=10)
+        self.from_currency.set("USD")
+        self.from_currency.grid(row=0, column=1, padx=5, pady=5)
+
+        ttk.Label(convert_frame, text="В:").grid(row=0, column=2, padx=5, pady=5, sticky="w")
+        self.to_currency = ttk.Combobox(convert_frame, values=self.currencies, width=10)
+        self.to_currency.set("EUR")
+        self.to_currency.grid(row=0, column=3, padx=5, pady=5)
+
+        # Поле ввода суммы
+        ttk.Label(convert_frame, text="Сумма:").grid(row=1, column=0, padx=5, pady=5, sticky="w")
+        self.amount_entry = ttk.Entry(convert_frame, width=20)
+        self.amount_entry.grid(row=1, column=1, padx=5, pady=5)
+        self.amount_entry.bind("<Return>", lambda e: self.convert())
+
+        # Результат
+        ttk.Label(convert_frame, text="Результат:").grid(row=1, column=2, padx=5, pady=5, sticky="w")
+        self.result_var = tk.StringVar()
+        self.result_label = ttk.Label(convert_frame, textvariable=self.result_var, font=("Arial", 12, "bold"))
+        self.result_label.grid(row=1, column=3, padx=5, pady=5, sticky="w")
+
+        # Кнопка конвертации
+        self.convert_btn = ttk.Button(convert_frame, text="Конвертировать", command=self.convert)
+        self.convert_btn.grid(row=2, column=0, columnspan=4, pady=10)
+
+        # Таблица истории
+        history_frame = ttk.LabelFrame(main_frame, text="История конвертаций", padding="10")
+        history_frame.pack(fill=tk.BOTH, expand=True)
+
+        # Скроллбар
+        scrollbar = ttk.Scrollbar(history_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        self.tree = ttk.Treeview(history_frame, columns=("date", "from", "amount", "to", "result"), show="headings", yscrollcommand=scrollbar.set)
+        self.tree.heading("date", text="Дата/Время")
+        self.tree.heading("from", text="Из")
+        self.tree.heading("amount", text="Сумма")
+        self.tree.heading("to", text="В")
+        self.tree.heading("result", text="Результат")
+        self.tree.column("date", width=140)
+        self.tree.column("from", width=60)
+        self.tree.column("amount", width=80)
+        self.tree.column("to", width=60)
+        self.tree.column("result", width=100)
+        self.tree.pack(fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.tree.yview)
+
+        # Кнопка очистки истории
+        clear_btn = ttk.Button(main_frame, text="Очистить историю", command=self.clear_history)
+        clear_btn.pack(pady=(5, 0))
+
+    def get_exchange_rate(self, from_curr, to_curr):
+        """Получение курса валют через API"""
+        try:
+            url = f"{self.base_url}/{self.api_key}/pair/{from_curr}/{to_curr}"
+            response = requests.get(url, timeout=10)
+            data = response.json()
+
+            if data.get("result") == "success":
+                return data.get("conversion_rate")
+            else:
+                messagebox.showerror("Ошибка API", f"Не удалось получить курс: {data.get('error-type', 'неизвестная ошибка')}")
+                return None
+        except requests.exceptions.RequestException as e:
+            messagebox.showerror("Ошибка сети", f"Проверьте подключение:\n{str(e)}")
+            return None
+
+    def convert(self):
+        """Выполнение конвертации"""
+        amount_str = self.amount_entry.get().strip()
+
+        # Проверка ввода
+        if not amount_str:
+            messagebox.showwarning("Некорректный ввод", "Введите сумму для конвертации.")
+            return
+
+        try:
+            amount = float(amount_str)
+            if amount <= 0:
+                messagebox.showwarning("Некорректный ввод", "Сумма должна быть положительным числом.")
+                return
+        except ValueError:
+            messagebox.showwarning("Некорректный ввод", "Введите числовое значение суммы.")
+            return
+
+        from_curr = self.from_currency.get()
+        to_curr = self.to_currency.get()
+
+        if from_curr == to_curr:
+            result = amount
+            rate = 1.0
+        else:
+            rate = self.get_exchange_rate(from_curr, to_curr)
+            if rate is None:
+                return
+            result = amount * rate
+
+        # Форматирование результата
+        result_str = f"{result:.2f} {to_curr}"
+        self.result_var.set(result_str)
+
+        # Сохранение в историю
+        history_entry = {
+            "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "from": from_curr,
+            "amount": amount,
+            "to": to_curr,
+            "result": round(result, 2)
+        }
+        self.history.append(history_entry)
+        self.save_history()
+        self.update_history_table()
+
+    def load_history(self):
+        """Загрузка истории из JSON"""
+        try:
+            with open(self.history_file, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return []
+
+    def save_history(self):
+        """Сохранение истории в JSON"""
+        with open(self.history_file, "w", encoding="utf-8") as f:
+            json.dump(self.history, f, ensure_ascii=False, indent=4)
+
+    def update_history_table(self):
+        """Обновление таблицы истории"""
+        for row in self.tree.get_children():
+            self.tree.delete(row)
+
+        for entry in self.history:
+            self.tree.insert("", tk.END, values=(
+                entry["date"],
+                entry["from"],
+                f"{entry['amount']:.2f}",
+                entry["to"],
+                f"{entry['result']:.2f}"
+            ))
+
+    def clear_history(self):
+        """Очистка истории после подтверждения"""
+        if messagebox.askyesno("Подтверждение", "Удалить всю историю конвертаций?"):
+            self.history.clear()
+            self.save_history()
+            self.update_history_table()
+            self.result_var.set("")
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = CurrencyConverter(root)
+    root.mainloop()
